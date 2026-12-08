@@ -1,0 +1,14 @@
+package com.example.ms_categoria.repository;
+
+import java.util.Optional;
+
+import org.springframework.data.jpa.repository.JpaRepository;
+
+import com.example.ms_categoria.model.Categoria;
+
+public interface CategoriaRepository extends JpaRepository<Categoria, Long> {
+
+    boolean existsByNombre(String nombre);
+
+    Optional<Categoria> findByNombre(String nombre);
+}

@@ -1,0 +1,16 @@
+CREATE TABLE pagos (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    orden_id BIGINT NOT NULL,
+    monto DECIMAL(10,2) NOT NULL,
+    metodo_pago VARCHAR(50) NOT NULL,
+    estado VARCHAR(50) NOT NULL,
+    fecha_pago DATETIME NOT NULL,
+    referencia VARCHAR(100) NOT NULL UNIQUE
+);
+
+INSERT INTO pagos (orden_id, monto, metodo_pago, estado, fecha_pago, referencia) VALUES
+(1, 50000.00, 'TARJETA', 'PENDIENTE',   '2026-05-10 10:20:00', 'PAY-ORD-001'),
+(2, 30000.00, 'TRANSFERENCIA', 'APROBADO', '2026-05-11 12:40:00', 'PAY-ORD-002'),
+(3, 70000.00, 'TARJETA', 'APROBADO',   '2026-05-12 15:55:00', 'PAY-ORD-003'),
+(4, 20000.00, 'DEBITO', 'APROBADO',    '2026-05-13 09:30:00', 'PAY-ORD-004'),
+(5, 40000.00, 'TARJETA', 'RECHAZADO',  '2026-05-14 18:20:00', 'PAY-ORD-005');
