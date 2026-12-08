@@ -1,0 +1,71 @@
+name: Quality Gate
+
+# Espera el análisis de SonarQube de este PR y FALLA si el Quality Gate no pasa.
+# Marcar estos checks como obligatorios en la protección de main bloquea el merge.
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  quality-gate:
+    name: Quality Gate ${{ matrix.service }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Claves iguales a las de sonarcloud.yml
+          - service: ms-auth
+            project_key: shamiccz_ms-auth
+          - service: ms-categoria
+            project_key: shamiccz_ms-categoria
+          - service: ms-producto
+            project_key: shamiccz_ms-producto
+
+    steps:
+      - name: Esperar el análisis y verificar el Quality Gate
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          PROJECT_KEY: ${{ matrix.project_key }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          SONAR_URL: https://sonarcloud.io
+        run: |
+          set -u
+          echo "Proyecto: $PROJECT_KEY | PR #$PR_NUMBER | commit $HEAD_SHA"
+
+          STATUS=""
+          for i in $(seq 1 60); do
+            RESP=$(curl -s -u "$SONAR_TOKEN:" "$SONAR_URL/api/project_pull_requests/list?project=$PROJECT_KEY")
+            STATUS=$(echo "$RESP" | jq -r --arg sha "$HEAD_SHA" \
+              '.pullRequests[]? | select(.commit.sha==$sha) | .status.qualityGateStatus' | head -n1)
+            if [ -n "$STATUS" ] && [ "$STATUS" != "null" ]; then
+              break
+            fi
+            echo "Intento $i/60: el análisis de este commit aún no aparece en SonarQube. Esperando 15 s..."
+            sleep 15
+          done
+
+          if [ -z "$STATUS" ] || [ "$STATUS" = "null" ]; then
+            echo "::error::No se encontró el análisis de este commit en SonarQube."
+            echo "Última respuesta de la API:"
+            echo "$RESP" | head -c 1500
+            exit 1
+          fi
+
+          echo "Resultado del Quality Gate: $STATUS"
+
+          if [ "$STATUS" = "OK" ]; then
+            echo "Quality Gate aprobado."
+            exit 0
+          fi
+
+          echo "::error::Quality Gate NO aprobado ($STATUS). Condiciones que fallaron:"
+          curl -s -u "$SONAR_TOKEN:" \
+            "$SONAR_URL/api/qualitygates/project_status?projectKey=$PROJECT_KEY&pullRequest=$PR_NUMBER" \
+            | jq -r '.projectStatus.conditions[]? | select(.status=="ERROR") | "- \(.metricKey): valor \(.actualValue) (umbral \(.errorThreshold))"'
+          exit 1
