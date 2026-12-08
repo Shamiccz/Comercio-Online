@@ -1,0 +1,14 @@
+# Logs (ya no se versionan)
+logs/
+*.log
+
+# Build
+target/
+
+# Secretos locales
+.env
+
+# IDEs
+.idea/
+.vscode/
+*.iml

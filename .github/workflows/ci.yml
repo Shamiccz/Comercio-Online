@@ -1,0 +1,82 @@
+name: CI - Build, Test y Publicación
+
+# Se dispara en cada push a develop y en cada pull request hacia main
+on:
+  push:
+    branches: [develop]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-test-publish:
+    name: ${{ matrix.service }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - service: ms-auth
+            db: ms-user
+          - service: ms-categoria
+            db: ms-categoria
+          - service: ms-producto
+            db: ms-producto
+
+    # MySQL efímero solo para las pruebas (contextLoads necesita base de datos)
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ALLOW_EMPTY_PASSWORD: "yes"
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+
+    steps:
+      - name: Descargar código
+        uses: actions/checkout@v4
+
+      - name: Generar secreto JWT temporal para las pruebas
+        run: |
+          JWT_TEST_SECRET=$(openssl rand -hex 32)
+          echo "::add-mask::$JWT_TEST_SECRET"
+          echo "JWT_TEST_SECRET=$JWT_TEST_SECRET" >> "$GITHUB_ENV"
+
+      # Las pruebas corren DENTRO del contenedor (etapa "test" del Dockerfile)
+      - name: Pruebas unitarias dentro del contenedor
+        run: |
+          docker build \
+            --network host \
+            --target test \
+            --build-arg DB_URL="jdbc:mysql://127.0.0.1:3306/${{ matrix.db }}?createDatabaseIfNotExist=true" \
+            --build-arg JWT_SECRET="$JWT_TEST_SECRET" \
+            -t ${{ matrix.service }}:test \
+            ./${{ matrix.service }}
+
+      # Los pasos siguientes solo se ejecutan si las pruebas pasaron
+      # y únicamente en push a develop (no en PRs)
+      - name: Login en Docker Hub
+        if: github.event_name == 'push'
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Construir y publicar imagen en Docker Hub
+        if: github.event_name == 'push'
+        uses: docker/build-push-action@v6
+        with:
+          context: ./${{ matrix.service }}
+          target: runtime
+          push: true
+          tags: |
+            ${{ secrets.DOCKERHUB_USERNAME }}/${{ matrix.service }}:${{ github.sha }}
+            ${{ secrets.DOCKERHUB_USERNAME }}/${{ matrix.service }}:develop
