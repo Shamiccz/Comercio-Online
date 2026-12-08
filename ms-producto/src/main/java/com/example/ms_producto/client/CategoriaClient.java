@@ -34,3 +34,4 @@ public class CategoriaClient {
 
         return response != null ? response.getData() : null;
     }
+}
