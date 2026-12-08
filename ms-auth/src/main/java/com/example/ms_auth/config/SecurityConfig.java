@@ -25,6 +25,7 @@ public class SecurityConfig {
             // 🔓 Endpoints públicos
             .authorizeHttpRequests(auth -> auth
                     .requestMatchers("/auth/**").permitAll()
+                    .requestMatchers("/actuator/health/**", "/actuator/prometheus").permitAll()
                     .anyRequest().authenticated()
             );
 
