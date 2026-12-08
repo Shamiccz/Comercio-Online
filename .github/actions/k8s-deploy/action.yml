@@ -1,0 +1,104 @@
+name: Desplegar en Kubernetes (kind)
+description: Construye las imágenes, crea un cluster kind y despliega MySQL y los 3 microservicios
+
+inputs:
+  tag:
+    description: Etiqueta de las imágenes (SHA del commit)
+    required: true
+  cluster:
+    description: Nombre del cluster kind
+    required: true
+  scan:
+    description: "Escanear las imágenes con Trivy (true/false)"
+    required: false
+    default: "false"
+
+runs:
+  using: composite
+  steps:
+    - name: Construir imágenes (etapa runtime)
+      shell: bash
+      run: |
+        for svc in ms-auth ms-categoria ms-producto; do
+          docker build --target runtime -t "$svc:${{ inputs.tag }}" "./$svc"
+        done
+
+    # Interrumpe el despliegue si hay vulnerabilidades CRÍTICAS con corrección disponible
+    - name: Trivy ms-auth
+      if: inputs.scan == 'true'
+      uses: aquasecurity/trivy-action@0.28.0
+      with:
+        image-ref: ms-auth:${{ inputs.tag }}
+        severity: CRITICAL
+        ignore-unfixed: true
+        exit-code: "1"
+    - name: Trivy ms-categoria
+      if: inputs.scan == 'true'
+      uses: aquasecurity/trivy-action@0.28.0
+      with:
+        image-ref: ms-categoria:${{ inputs.tag }}
+        severity: CRITICAL
+        ignore-unfixed: true
+        exit-code: "1"
+    - name: Trivy ms-producto
+      if: inputs.scan == 'true'
+      uses: aquasecurity/trivy-action@0.28.0
+      with:
+        image-ref: ms-producto:${{ inputs.tag }}
+        severity: CRITICAL
+        ignore-unfixed: true
+        exit-code: "1"
+
+    - name: Crear cluster Kubernetes (kind)
+      uses: helm/kind-action@v1
+      with:
+        cluster_name: ${{ inputs.cluster }}
+
+    - name: Cargar imágenes en el cluster
+      shell: bash
+      run: |
+        for svc in ms-auth ms-categoria ms-producto; do
+          kind load docker-image "$svc:${{ inputs.tag }}" --name "${{ inputs.cluster }}"
+        done
+
+    # Necesario para que el HPA (autoescalado) pueda leer el uso de CPU
+    - name: Instalar metrics-server
+      shell: bash
+      run: |
+        kubectl apply -f https://github.com/kubernetes-sigs/metrics-server/releases/download/v0.7.2/components.yaml
+        kubectl -n kube-system patch deployment metrics-server --type=json \
+          -p '[{"op":"add","path":"/spec/template/spec/containers/0/args/-","value":"--kubelet-insecure-tls"}]'
+
+    - name: Namespace y secretos
+      shell: bash
+      run: |
+        kubectl apply -f k8s/00-namespace.yaml
+        DB_PASS=$(openssl rand -hex 16)
+        JWT=$(openssl rand -hex 32)
+        echo "::add-mask::$DB_PASS"
+        echo "::add-mask::$JWT"
+        kubectl -n comercio create secret generic db-credentials --from-literal=root-password="$DB_PASS"
+        kubectl -n comercio create secret generic jwt-secret --from-literal=jwt-secret="$JWT"
+
+    - name: Desplegar MySQL
+      shell: bash
+      run: |
+        kubectl apply -f k8s/01-mysql.yaml
+        kubectl -n comercio rollout status deployment/mysql --timeout=300s
+
+    - name: Desplegar microservicios
+      shell: bash
+      env:
+        IMAGE_TAG: ${{ inputs.tag }}
+      run: |
+        for svc in ms-auth ms-categoria ms-producto; do
+          envsubst '${IMAGE_TAG}' < "k8s/$svc.yaml" | kubectl apply -f -
+        done
+        for svc in ms-auth ms-categoria ms-producto; do
+          kubectl -n comercio rollout status "deployment/$svc" --timeout=400s
+        done
+
+    - name: Estado del cluster
+      shell: bash
+      run: |
+        kubectl -n comercio get deploy,pods,svc,hpa -o wide

@@ -1,0 +1,70 @@
+name: CD - Despliegue en Kubernetes (producción simulada)
+
+# Se ejecuta cuando el código llega a main (merge de develop -> main)
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: cd-main
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  aceptacion:
+    name: Pruebas de aceptación (staging)
+    runs-on: ubuntu-latest
+    environment: staging
+    timeout-minutes: 45
+    steps:
+      - name: Descargar código
+        uses: actions/checkout@v4
+
+      - name: Construir, escanear y desplegar en cluster de staging
+        uses: ./.github/actions/k8s-deploy
+        with:
+          tag: ${{ github.sha }}
+          cluster: staging
+          scan: "true"
+
+      - name: Pruebas de aceptación
+        run: bash scripts/acceptance-tests.sh full
+
+      - name: Diagnóstico si algo falló
+        if: failure()
+        run: |
+          kubectl -n comercio get pods -o wide || true
+          kubectl -n comercio describe pods | tail -n 120 || true
+          for svc in ms-auth ms-categoria ms-producto; do
+            echo "=== logs $svc ==="; kubectl -n comercio logs deploy/$svc --tail=60 || true
+          done
+
+  produccion:
+    name: Despliegue a producción (simulada)
+    needs: aceptacion
+    runs-on: ubuntu-latest
+    # Este entorno debe tener "Required reviewers": el job espera una aprobación manual
+    environment: produccion
+    timeout-minutes: 45
+    steps:
+      - name: Descargar código
+        uses: actions/checkout@v4
+
+      - name: Construir y desplegar en cluster de producción
+        uses: ./.github/actions/k8s-deploy
+        with:
+          tag: ${{ github.sha }}
+          cluster: produccion
+          scan: "false"
+
+      - name: Verificación de humo
+        run: bash scripts/acceptance-tests.sh smoke
+
+      - name: Diagnóstico si algo falló
+        if: failure()
+        run: |
+          kubectl -n comercio get pods -o wide || true
+          kubectl -n comercio describe pods | tail -n 120 || true
