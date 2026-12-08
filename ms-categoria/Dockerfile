@@ -3,9 +3,8 @@ FROM maven:3.9-eclipse-temurin-17 AS build
 WORKDIR /app
 # Se copia primero el pom para aprovechar la caché de capas de Docker
 COPY pom.xml .
-RUN mvn -B -q dependency:go-offline
 COPY src ./src
-RUN mvn -B -q -DskipTests package
+RUN mvn -B -DskipTests package
 
 # ---------- Etapa 2: pruebas unitarias dentro del contenedor ----------
 # Se usa en CI con: docker build --target test ...
