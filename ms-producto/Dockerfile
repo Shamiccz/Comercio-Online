@@ -12,7 +12,7 @@ RUN mvn -B -q -DskipTests package
 FROM build AS test
 ARG DB_URL
 ARG JWT_SECRET
-RUN mvn -B test
+RUN mvn -B -DtrimStackTrace=false test || (echo "=== REPORTE DE PRUEBAS FALLIDAS ===" && cat target/surefire-reports/*.txt && exit 1)
 
 # ---------- Etapa 3: imagen final (solo JRE, usuario no root) ----------
 FROM eclipse-temurin:17-jre-alpine AS runtime
