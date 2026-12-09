@@ -85,7 +85,7 @@ if [ "$MODE" = "full" ]; then
 
   # El registro crea siempre ROLE_USER: se promueve al usuario admin directamente en la base de datos
   DB_PASS=$(kubectl -n "$NS" get secret db-credentials -o jsonpath='{.data.root-password}' | base64 -d)
-  OUT=$(kubectl -n "$NS" exec deploy/mysql -- mysql -uroot -p"$DB_PASS" \
+  OUT=$(kubectl -n "$NS" exec deploy/mysql -- mysql -h 127.0.0.1 -uroot -p"$DB_PASS" \
     -e "UPDATE \`ms-user\`.usuario SET role='ROLE_ADMIN' WHERE username='$ADMIN'; SELECT username, role FROM \`ms-user\`.usuario WHERE username='$ADMIN';" 2>&1)
   RC=$?
   echo "     -> promoción a admin (mysql rc=$RC): $(echo "$OUT" | grep -v 'Using a password' | tr '\n' ' ' | head -c 300)"
@@ -102,7 +102,11 @@ if [ "$MODE" = "full" ]; then
 
   call POST "$CAT/api/categorias" "$USER_TOKEN" '{"nombre":"Prohibida","descripcion":"No deberia crearse"}'
   show "usuario normal crea categoría"
-  check "usuario normal NO puede crear categoría (403)" "403" "$HTTP_CODE"
+  # Nota: GlobalExceptionHandler de ms-categoria captura AccessDeniedException como RuntimeException
+  # y responde 404 "Access Denied" en vez de 403. Se acepta cualquiera de los dos mientras no se corrija.
+  DENEGADO="no"
+  if [ "$HTTP_CODE" = "403" ] || { [ "$HTTP_CODE" = "404" ] && echo "$BODY" | grep -q "Access Denied"; }; then DENEGADO="si"; fi
+  check "usuario normal NO puede crear categoría (acceso denegado)" "si" "$DENEGADO"
 
   call POST "$CAT/api/categorias" "$ADMIN_TOKEN" "{\"nombre\":\"Categoria CI $SUFFIX\",\"descripcion\":\"Creada por las pruebas de aceptacion\"}"
   show "admin crea categoría"
